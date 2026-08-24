@@ -1,15 +1,18 @@
 import type { IdempotencyStore } from '../core/types.js';
 
 /**
- * In-process idempotency store backed by a Map.
+ * In-memory idempotency store. **Development and single-instance use only.**
  *
- * The claim is atomic because JavaScript is single-threaded and `claim()` performs its
- * has-then-set check with no `await` in between — no other call can interleave mid-check.
+ * This store is local to the current process. In multi-instance deployments
+ * (ECS, Lambda, Kubernetes, PM2 clusters) two instances can each receive the
+ * same delivery and both will process it, because they do not share memory.
  *
- * This is dev / single-instance only. State lives in process memory: it is lost on
- * restart and is NOT shared across multiple instances (e.g. multiple ECS tasks or
- * serverless invocations). Use `@hooksentinel/core/stores/redis` or `@hooksentinel/core/stores/prisma` for
- * anything running more than one instance.
+ * For production, use {@link redisStore} or {@link prismaStore} instead.
+ *
+ * The claim is atomic within a single process because JavaScript is single-threaded
+ * and `claim()` performs its has-then-set check with no `await` in between — no other
+ * call in that process can interleave mid-check. That guarantee does not extend across
+ * processes; state also does not survive a restart.
  */
 export function memoryStore(): IdempotencyStore {
   const expiresAt = new Map<string, number>();

@@ -1,13 +1,14 @@
 # hooksentinel
 
+**The inbound webhook pipeline for TypeScript**
+
 [![npm version](https://img.shields.io/npm/v/@hooksentinel/core)](https://www.npmjs.com/package/@hooksentinel/core)
 [![CI](https://github.com/muhammad-afan/hooksentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/muhammad-afan/hooksentinel/actions/workflows/ci.yml)
 [![zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)](#bundle-size)
 [![license](https://img.shields.io/npm/l/@hooksentinel/core)](LICENSE)
 
-Verify, deduplicate, and process inbound webhooks. Stripe, Shopify, GitHub, Clerk
-and more. Zero runtime dependencies, works everywhere — Node, Bun, Deno, Cloudflare
-Workers, Vercel Edge.
+Verify, deduplicate, and process inbound webhooks from Stripe, GitHub, Shopify, and
+more — with atomic idempotency, fast acknowledgement, and zero runtime dependencies.
 
 > **Status: v0.1.0, published.** Live on npm as
 > [`@hooksentinel/core`](https://www.npmjs.com/package/@hooksentinel/core). Core, all 9
@@ -15,6 +16,19 @@ Workers, Vercel Edge.
 > Paddle, and the generic adapter), the memory/Redis/Prisma idempotency stores, BullMQ
 > queue handoff, multi-provider routing, and the Express/Fastify/NestJS/Next.js framework
 > integrations are implemented and tested (446 tests).
+
+## Why hooksentinel
+
+1. **Verify** — signature verification for 9 providers (Stripe, GitHub, Shopify,
+   Standard Webhooks, Slack, Discord, Twilio, Paddle, and a generic adapter), using
+   WebCrypto only. Works on Node, Bun, Deno, and edge runtimes.
+2. **Deduplicate** — atomic idempotency with Redis (`SET NX`), Prisma (unique
+   constraint), or in-memory (dev only) — exactly one handler invocation per event ID,
+   even under concurrent retries.
+3. **Acknowledge fast** — verify → claim → enqueue → return 200 in under 1 second;
+   process on a BullMQ worker. The provider retries correctly if enqueue fails.
+4. **Handle typed events** — your handler receives a fully verified, deduplicated,
+   parsed `VerifiedEvent<TPayload>` — pass your own type or use provider SDK types.
 
 ## The problem
 
@@ -59,7 +73,7 @@ With hooksentinel:
 const receiver = createReceiver({
   adapter: stripe,
   credentials: { type: 'secret', secret: process.env.STRIPE_WEBHOOK_SECRET! },
-  idempotency: { store: memoryStore() }, // swap for Redis/Prisma in production
+  idempotency: { store: memoryStore() }, // ⚠️ dev/single-instance only — use redisStore() in production
   onEvent: async ({ payload }) => handleStripeEvent(payload),
 });
 
@@ -80,15 +94,16 @@ npm install @hooksentinel/core
 
 ```ts
 import express from 'express';
+import Redis from 'ioredis';
 import { createReceiver } from '@hooksentinel/core';
 import { stripe } from '@hooksentinel/core/stripe';
-import { memoryStore } from '@hooksentinel/core/stores/memory';
+import { redisStore } from '@hooksentinel/core/stores/redis';
 import { expressWebhook } from '@hooksentinel/core/express';
 
 const receiver = createReceiver({
   adapter: stripe,
   credentials: { type: 'secret', secret: process.env.STRIPE_WEBHOOK_SECRET! },
-  idempotency: { store: memoryStore() },
+  idempotency: { store: redisStore({ client: new Redis(process.env.REDIS_URL!) }) },
   onEvent: async (event) => {
     console.log('verified event', event.id, event.payload);
   },
@@ -99,6 +114,25 @@ const app = express();
 app.post('/webhooks/stripe', express.raw({ type: 'application/json' }), expressWebhook(receiver));
 
 app.listen(3000);
+```
+
+### Local development (no Redis)
+
+`memoryStore()` works with zero setup, but it's per-process — fine for a single
+instance on your laptop, **not** safe for production or any multi-instance deployment
+(see [Idempotency](#idempotency) below):
+
+```ts
+import { memoryStore } from '@hooksentinel/core/stores/memory';
+
+const receiver = createReceiver({
+  adapter: stripe,
+  credentials: { type: 'secret', secret: process.env.STRIPE_WEBHOOK_SECRET! },
+  idempotency: { store: memoryStore() }, // ⚠️ dev/single-instance only — use redisStore() in production
+  onEvent: async (event) => {
+    console.log('verified event', event.id, event.payload);
+  },
+});
 ```
 
 ### Next.js App Router
@@ -277,7 +311,7 @@ const receiver = createReceiver({
   adapter: stripe,
   credentials: { type: 'secret', secret: '...' },
   idempotency: {
-    store: memoryStore(), // dev/single-instance only — see below
+    store: memoryStore(), // ⚠️ dev/single-instance only — use redisStore() in production
     ttlSeconds: 86_400,
     onStoreError: 'fail', // 'fail' (default, safe) or 'allow'
   },
@@ -487,6 +521,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) — in particular, adding a provider adap
 highest-leverage contribution path and has a checklist there.
 
 ## Security
+
+hooksentinel uses `crypto.subtle.verify()` for all HMAC comparisons — constant-time
+by the WebCrypto spec, with no manual digest comparison. The package has 446 tests
+including property-based fuzzing (5,000+ random inputs asserting the library never
+accepts a forged signature), prototype-pollution guards, and real recorded fixtures
+from live Stripe and GitHub webhook deliveries.
 
 hooksentinel verifies requests; it does not protect against a compromised signing secret, a
 compromised provider account, or business-logic flaws in your own handler. See
