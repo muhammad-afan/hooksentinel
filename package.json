@@ -1,6 +1,6 @@
 {
   "name": "@hooksentinel/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Verify, deduplicate, and process inbound webhooks. Stripe, Shopify, GitHub, Clerk and more. Zero dependencies, works everywhere.",
   "keywords": [
     "webhook",
