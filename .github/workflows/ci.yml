@@ -11,6 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         node: [22, 24, 26]
+    env:
+      TESTCONTAINERS_RYUK_DISABLED: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
@@ -22,6 +24,12 @@ jobs:
       # dist/ must exist before the tests run: test/runtime/module-format.test.ts does a
       # real `npm pack` + install + import round-trip against the built output, not source.
       - run: pnpm build
+      - name: Log in to Docker Hub
+        uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        continue-on-error: true
       - run: pnpm test -- --coverage
       - run: pnpm test:types
 
